@@ -2,12 +2,12 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>목소리로 닭 조종하기</title>
 <style>
   body{margin:0;background:#1d2b3a;color:#fff;font-family:'Malgun Gothic',sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;}
-  canvas{background:#8fd3ff;border-radius:12px;box-shadow:0 0 20px rgba(0,0,0,.5);max-width:96vw;height:auto;}
-  #info{margin:8px;font-size:15px;text-align:center;line-height:1.6;}
+  canvas{background:#8fd3ff;border-radius:12px;box-shadow:0 0 20px rgba(0,0,0,.5);max-width:96vw;max-height:80vh;height:auto;}
+  #info{margin:8px;font-size:15px;text-align:center;line-height:1.6;padding:0 12px;}
   .row{margin-top:10px;display:flex;gap:14px;align-items:center;}
   button{font-size:17px;padding:8px 18px;border:0;border-radius:8px;cursor:pointer;background:#ffcc33;font-weight:bold;}
   label{font-size:15px;}
@@ -16,20 +16,20 @@
 <body>
 <div id="info">
   시작 버튼을 누르면 마이크를 켭니다.<br>
-  오른쪽으로 계속 이동하며, <b>소리가 클수록 닭이 높이 올라갑니다.</b><br>
-  (마이크가 없으면 스페이스바를 누르고 있는 동안 올라갑니다)
+  오른쪽으로 계속 이동하며, <b>음이 높을수록 닭이 위로 올라갑니다.</b><br>
+  (소리를 멈추면 아래로 내려갑니다)
 </div>
-<canvas id="c" width="960" height="540"></canvas>
+<canvas id="c" width="540" height="960"></canvas>
 <div class="row">
   <button id="start">시작 / 마이크 켜기</button>
-  <label>감도 <input type="range" id="gain" min="0.5" max="2" step="0.1" value="1"></label>
+  <label>감도 <input type="range" id="gain" min="0.6" max="1.8" step="0.1" value="1"></label>
 </div>
 
 <script>
-const W = 960, H = 540, GROUND = 40, HALF = 16, WALL_W = 70;
-const SPEED = 190, SPAWN_DIST = 380, CHICK_X = 200;
-const MIN_DB = -55, MAX_DB = -20;          // 소리 크기 범위 (dB)
-const MIN_Y = HALF + 10, MAX_Y = H - GROUND - HALF - 6;
+const W = 540, H = 960, GROUND = 70, HALF = 34, WALL_W = 130;
+const SPEED = 120, SPAWN_DIST = 300, CHICK_X = 150;
+const MIN_HZ = 130, MAX_HZ = 700;          // 음높이 범위 (Hz): 저음 ~ 고음
+const MIN_Y = HALF + 20, MAX_Y = H - GROUND - HALF - 10;
 
 const cv = document.getElementById('c');
 const ctx = cv.getContext('2d');
@@ -41,7 +41,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 let audioCtx = null, analyser = null, buf = null, micOn = false;
 let keyDown = false;
-let level = 0;                 // 0(조용함) ~ 1(아주 큼), 부드럽게 따라감
+let level = 0;                 // 0(저음) ~ 1(고음), 부드럽게 따라감
 let chickY = MAX_Y;
 let state = 'ready';           // ready | play | over
 let walls = [];
@@ -50,7 +50,7 @@ let best = Number(localStorage.getItem('chickBest') || 0);
 
 async function enableMic() {
   try {
-    // 자동 음량 조절/잡음 제거를 끄면 소리 크기가 그대로 측정되어 같은 소리에는 같은 높이가 유지됨
+    // 자동 음량 조절/잡음 제거를 끄면 음높이가 그대로 측정됨
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
     });
@@ -61,12 +61,12 @@ async function enableMic() {
     src.connect(analyser);
     buf = new Float32Array(analyser.fftSize);
     micOn = true;
-    infoEl.textContent = '마이크 연결됨. 소리가 클수록 닭이 올라갑니다.';
+    infoEl.textContent = '마이크 연결됨. 음이 높을수록 닭이 올라갑니다.';
   } catch (e) {
     micOn = false;
     let reason;
     if (!navigator.mediaDevices) {
-      reason = '브라우저가 이 파일(file://)에서 마이크를 막았습니다. 아래 실행 방법대로 http://localhost 주소로 여세요.';
+      reason = '브라우저가 이 파일(file://)에서 마이크를 막았습니다. https 주소로 여세요.';
     } else if (e.name === 'NotAllowedError') {
       reason = '마이크 권한이 거부되었습니다. 주소창 왼쪽 자물쇠 아이콘에서 마이크를 "허용"으로 바꾸고 새로고침하세요.';
     } else if (e.name === 'NotFoundError') {
@@ -76,21 +76,40 @@ async function enableMic() {
     } else {
       reason = '마이크 오류: ' + e.name + ' - ' + e.message;
     }
-    infoEl.innerHTML = '마이크를 쓸 수 없습니다.<br>' + reason + '<br>(스페이스바를 누르고 있으면 올라갑니다)';
+    infoEl.innerHTML = '마이크를 쓸 수 없습니다.<br>' + reason + '<br>(화면을 누르고 있으면 올라갑니다)';
   }
 }
 
-// 현재 마이크 소리 크기를 0~1로 변환
-function readMic() {
+// 자기상관으로 기본 주파수(음높이, Hz)를 구함. 소리가 작거나 음이 없으면 0
+function pitchHz() {
   if (!micOn) return 0;
   if (audioCtx.state === 'suspended') audioCtx.resume();
   analyser.getFloatTimeDomainData(buf);
-  let s = 0;
-  for (let i = 0; i < buf.length; i++) s += buf[i] * buf[i];
-  const rms = Math.sqrt(s / buf.length);
-  const db = 20 * Math.log10(rms + 1e-6);
-  const v = (db - MIN_DB) / (MAX_DB - MIN_DB);
-  return clamp(v * Number(gainEl.value), 0, 1);
+  let rms = 0;
+  for (let i = 0; i < buf.length; i++) rms += buf[i] * buf[i];
+  rms = Math.sqrt(rms / buf.length);
+  if (rms < 0.02) return 0;
+
+  const rate = audioCtx.sampleRate;
+  const minLag = Math.floor(rate / 1000);
+  const maxLag = Math.floor(rate / 70);
+  let bestLag = -1, bestCorr = 0;
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    let c = 0;
+    for (let i = 0; i < buf.length - lag; i++) c += buf[i] * buf[i + lag];
+    if (c > bestCorr) { bestCorr = c; bestLag = lag; }
+  }
+  if (bestLag < 0) return 0;
+  return rate / bestLag;
+}
+
+// 현재 음높이를 0(저음) ~ 1(고음)로 변환
+function readPitch() {
+  const hz = pitchHz();
+  if (hz <= 0) return 0;
+  const g = Number(gainEl.value);
+  const lo = MIN_HZ / g, hi = MAX_HZ / g;
+  return clamp((hz - lo) / (hi - lo), 0, 1);
 }
 
 function reset() {
@@ -110,16 +129,16 @@ function gameOver() {
 }
 
 function spawn() {
-  const gapH = Math.max(125, 175 - score * 4);          // 점수가 오를수록 통로가 좁아짐
-  const gapC = 100 + Math.random() * (H - GROUND - 200); // 통로 중심 높이
+  const gapH = Math.max(190, 260 - score * 6);          // 점수가 오를수록 통로가 좁아짐
+  const gapC = 150 + Math.random() * (H - GROUND - 300); // 통로 중심 높이
   walls.push({ x: W + 40, gapH, gapC, passed: false });
 }
 
 function update(dt) {
-  const raw = Math.max(keyDown ? 0.85 : 0, readMic());
-  // 소리 크기를 천천히 따라가도록 해서, 같은 소리를 내면 위치가 흔들리지 않고 유지됨
+  const raw = Math.max(keyDown ? 0.85 : 0, readPitch());
+  // 음높이를 천천히 따라가도록 해서, 같은 음을 내면 위치가 흔들리지 않고 유지됨
   level += (raw - level) * Math.min(1, dt * 5);
-  const target = MAX_Y - level * (MAX_Y - MIN_Y);       // 소리 클수록 위쪽
+  const target = MAX_Y - level * (MAX_Y - MIN_Y);       // 음이 높을수록 위쪽
   chickY += (target - chickY) * Math.min(1, dt * 10);
 
   if (state !== 'play') return;
@@ -152,7 +171,7 @@ function draw() {
   ctx.fillStyle = '#7bbf4a';
   ctx.fillRect(0, H - GROUND, W, GROUND);
   ctx.fillStyle = '#5a9a33';
-  ctx.fillRect(0, H - GROUND, W, 6);
+  ctx.fillRect(0, H - GROUND, W, 8);
 
   // 장애물 (위·아래 기둥, 가운데 통로)
   for (const w of walls) {
@@ -162,57 +181,58 @@ function draw() {
     ctx.fillRect(w.x, 0, WALL_W, top);
     ctx.fillRect(w.x, bot, WALL_W, H - GROUND - bot);
     ctx.fillStyle = '#1f6b2b';
-    ctx.fillRect(w.x - 5, top - 18, WALL_W + 10, 18);
-    ctx.fillRect(w.x - 5, bot, WALL_W + 10, 18);
+    ctx.fillRect(w.x - 8, top - 26, WALL_W + 16, 26);
+    ctx.fillRect(w.x - 8, bot, WALL_W + 16, 26);
   }
 
   // 현재 목표 높이 가이드선
   const target = MAX_Y - level * (MAX_Y - MIN_Y);
-  ctx.setLineDash([6, 6]);
+  ctx.setLineDash([8, 8]);
   ctx.strokeStyle = 'rgba(255,255,255,.45)';
+  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(CHICK_X + 30, target);
-  ctx.lineTo(W - 30, target);
+  ctx.moveTo(CHICK_X + 50, target);
+  ctx.lineTo(W - 20, target);
   ctx.stroke();
   ctx.setLineDash([]);
 
   // 닭
-  ctx.font = '42px sans-serif';
+  ctx.font = '84px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('🐔', CHICK_X, chickY);
 
-  // 소리 게이지 (왼쪽)
-  const meterH = 380, meterBottom = 460;
+  // 음높이 게이지 (왼쪽)
+  const meterH = 700, meterBottom = 860;
   ctx.fillStyle = 'rgba(0,0,0,.35)';
-  ctx.fillRect(20, meterBottom - meterH, 22, meterH);
+  ctx.fillRect(16, meterBottom - meterH, 28, meterH);
   const fh = meterH * level;
   ctx.fillStyle = '#ffcc33';
-  ctx.fillRect(20, meterBottom - fh, 22, fh);
+  ctx.fillRect(16, meterBottom - fh, 28, fh);
   ctx.fillStyle = '#1d2b3a';
-  ctx.font = '13px sans-serif';
+  ctx.font = 'bold 20px sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText('소리', 18, 70);
+  ctx.fillText('음높이', 12, 130);
 
   // 점수
   ctx.fillStyle = '#1d2b3a';
-  ctx.font = 'bold 36px sans-serif';
+  ctx.font = 'bold 56px sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(score, W / 2, 44);
-  ctx.font = '16px sans-serif';
+  ctx.fillText(score, W / 2, 64);
+  ctx.font = '22px sans-serif';
   ctx.textAlign = 'right';
-  ctx.fillText('최고 ' + best, W - 16, 28);
+  ctx.fillText('최고 ' + best, W - 16, 36);
 
   // 상태 메시지
   if (state !== 'play') {
     ctx.fillStyle = 'rgba(0,0,0,.45)';
-    ctx.fillRect(0, H / 2 - 70, W, 140);
+    ctx.fillRect(0, H / 2 - 110, W, 220);
     ctx.fillStyle = '#fff';
     ctx.textAlign = 'center';
-    ctx.font = 'bold 30px sans-serif';
-    ctx.fillText(state === 'over' ? '게임 오버' : '시작 버튼을 누르세요', W / 2, H / 2 - 20);
-    ctx.font = '18px sans-serif';
-    ctx.fillText(state === 'over' ? '다시 하려면 R 키 또는 시작 버튼' : '소리가 클수록 높이 올라갑니다', W / 2, H / 2 + 20);
+    ctx.font = 'bold 42px sans-serif';
+    ctx.fillText(state === 'over' ? '게임 오버' : '시작 버튼을 누르세요', W / 2, H / 2 - 30);
+    ctx.font = '24px sans-serif';
+    ctx.fillText(state === 'over' ? '다시 하려면 R 키 또는 시작 버튼' : '음이 높을수록 위로 올라갑니다', W / 2, H / 2 + 30);
   }
 }
 
